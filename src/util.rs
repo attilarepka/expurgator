@@ -139,6 +139,24 @@ pub fn infer_input_file(file_bytes: &[u8]) -> Result<String> {
     ))?
 }
 
+fn output_exists_error(dst: &Path) -> anyhow::Error {
+    anyhow!(
+        "Output file '{}' already exists; use --force to overwrite it",
+        dst.display()
+    )
+}
+
+pub fn check_output_path(dst: &Path, force: bool) -> Result<()> {
+    if !force {
+        match std::fs::symlink_metadata(dst) {
+            Ok(_) => return Err(output_exists_error(dst)),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Ok(())
+}
+
 pub fn to_file(dst: &Path, payload: &[u8], force: bool) -> Result<()> {
     if let Some(parent) = dst.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         create_dir_all(parent)?;
@@ -155,10 +173,7 @@ pub fn to_file(dst: &Path, payload: &[u8], force: bool) -> Result<()> {
     let mut file = match options.open(dst) {
         Ok(file) => file,
         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists && !force => {
-            return Err(anyhow!(
-                "Output file '{}' already exists; use --force to overwrite it",
-                dst.display()
-            ));
+            return Err(output_exists_error(dst));
         }
         Err(err) => return Err(err.into()),
     };

@@ -32,9 +32,13 @@ pub struct Args {
     #[arg(long, short, default_value_t = 6)]
     pub compression: u32,
 
-    /// Do not prompt; malformed archive entries cause an error
+    /// Do not prompt; malformed archive entries cause an error unless --ignore-errors is set
     #[arg(long)]
     pub non_interactive: bool,
+
+    /// Skip malformed TAR entries without prompting (may lose remaining entries)
+    #[arg(long)]
+    pub ignore_errors: bool,
 
     /// Overwrite the output file if it already exists
     #[arg(long, short)]

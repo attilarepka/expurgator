@@ -17,6 +17,7 @@ use crate::util::{infer_input_file, prompt_error};
 struct PackOptions {
     compression_level: u32,
     non_interactive: bool,
+    ignore_errors: bool,
 }
 
 pub fn pack_archive(
@@ -25,10 +26,12 @@ pub fn pack_archive(
     excluded_paths: &HashSet<PathBuf>,
     compression_level: u32,
     non_interactive: bool,
+    ignore_errors: bool,
 ) -> Result<Vec<u8>> {
     let options = PackOptions {
         compression_level,
         non_interactive,
+        ignore_errors,
     };
     pack_archive_with_options(progress_bar, input, excluded_paths, &options)
 }
@@ -324,6 +327,14 @@ fn encode_tar(
                 }
             }
             Err(error) => {
+                if options.ignore_errors {
+                    progress_bar.suspend(|| {
+                        eprintln!(
+                            "Warning: failed to process tar entry: {error}; remaining entries may be lost"
+                        );
+                    });
+                    continue;
+                }
                 if options.non_interactive {
                     return Err(anyhow!("Failed to process tar entry: {error}"));
                 }
@@ -359,6 +370,7 @@ mod tests {
         let options = PackOptions {
             compression_level: 6,
             non_interactive: true,
+            ignore_errors: false,
         };
         let output = encode_tar(
             &ProgressBar::hidden(),
