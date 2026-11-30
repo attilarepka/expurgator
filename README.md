@@ -54,15 +54,12 @@ Options:
       --archive-root <ARCHIVE_ROOT>  Resolve leading-slash CSV paths relative to this directory inside the archive
   -o, --output <OUTPUT>            Output file [default: out/<input filename>]
   -c, --compression <COMPRESSION>  Compression level [default: 6]
-      --non-interactive            Do not prompt; malformed archive entries cause an error
+      --non-interactive            Do not prompt; malformed archive entries cause an error unless --ignore-errors is set
+      --ignore-errors              Skip malformed TAR entries without prompting (may lose remaining entries)
   -f, --force                      Overwrite the output file if it already exists
   -h, --help                       Print help
   -V, --version                    Print version
 ```
-
-When standard input is not a terminal, expurgator skips the confirmation prompt
-automatically. An explicit `--output` path is used as provided. Existing output
-files are not overwritten unless `--force` is specified.
 
 ## Contributing
 

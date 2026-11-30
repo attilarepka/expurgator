@@ -61,6 +61,62 @@ fn test_non_interactive_run_writes_to_explicit_output() -> Result<(), Box<dyn st
 }
 
 #[test]
+fn test_existing_output_is_checked_before_reading_input() -> Result<(), Box<dyn std::error::Error>>
+{
+    let temp_dir = assert_fs::TempDir::new()?;
+    let input = temp_dir.path().join("input.zip");
+    let filter = temp_dir.path().join("filter.csv");
+
+    for explicit_output in [false, true] {
+        let output = temp_dir.path().join(if explicit_output {
+            "explicit.zip"
+        } else {
+            "out/input.zip"
+        });
+        std::fs::create_dir_all(output.parent().unwrap())?;
+        std::fs::write(&output, b"existing output")?;
+
+        let mut cmd = Command::cargo_bin("expurgator")?;
+        cmd.current_dir(temp_dir.path()).args(["--index", "1"]);
+        if explicit_output {
+            cmd.arg("--output").arg(&output);
+        }
+        cmd.arg(&input)
+            .arg(&filter)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("already exists; use --force"));
+        assert_eq!(std::fs::read(&output)?, b"existing output");
+    }
+
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("keep.txt", zip::write::SimpleFileOptions::default())?;
+    zip.write_all(b"keep")?;
+    std::fs::write(&input, zip.finish()?.into_inner())?;
+    std::fs::write(&filter, "other.txt\n")?;
+
+    for explicit_output in [false, true] {
+        let output = temp_dir.path().join(if explicit_output {
+            "explicit.zip"
+        } else {
+            "out/input.zip"
+        });
+        let mut cmd = Command::cargo_bin("expurgator")?;
+        cmd.current_dir(temp_dir.path())
+            .args(["--non-interactive", "--force", "--index", "1"]);
+        if explicit_output {
+            cmd.arg("--output").arg(&output);
+        }
+        cmd.arg(&input).arg(&filter).assert().success();
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(output)?)?;
+        let mut contents = String::new();
+        zip.by_name("keep.txt")?.read_to_string(&mut contents)?;
+        assert_eq!(contents, "keep");
+    }
+    Ok(())
+}
+
+#[test]
 fn test_non_tty_run_does_not_prompt() -> Result<(), Box<dyn std::error::Error>> {
     let temp_dir = assert_fs::TempDir::new()?;
     let output = temp_dir.path().join("filtered.tar.gz");
@@ -237,6 +293,83 @@ fn test_invalid_archive_fails_without_panicking() -> Result<(), Box<dyn std::err
         .stderr(predicates::str::contains("panicked").not());
 
     assert!(!output.exists());
+    Ok(())
+}
+
+#[test]
+fn test_ignore_errors_skips_malformed_tar_entries() -> Result<(), Box<dyn std::error::Error>> {
+    let temp_dir = assert_fs::TempDir::new()?;
+    let input = temp_dir.path().join("input.tar.gz");
+    let filter = temp_dir.path().join("filter.csv");
+    let output = temp_dir.path().join("output.tar.gz");
+    let mut builder = tar::Builder::new(Vec::new());
+    for path in ["keep.txt", "damaged.txt", "unreachable.txt"] {
+        let mut header = tar::Header::new_gnu();
+        header.set_mode(0o644);
+        header.set_size(0);
+        builder.append_data(&mut header, path, std::io::empty())?;
+    }
+    let mut bytes = builder.into_inner()?;
+    bytes[512] ^= 1;
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(&bytes)?;
+    let damaged_tar = encoder.finish()?;
+
+    for nested in [false, true] {
+        if nested {
+            let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            zip.start_file("nested.tar.gz", zip::write::SimpleFileOptions::default())?;
+            zip.write_all(&damaged_tar)?;
+            std::fs::write(&input, zip.finish()?.into_inner())?;
+            std::fs::write(&filter, "nested.tar.gz/other.txt\n")?;
+        } else {
+            std::fs::write(&input, &damaged_tar)?;
+            std::fs::write(&filter, "other.txt\n")?;
+        }
+
+        Command::cargo_bin("expurgator")?
+            .args(["--index", "1", "--output"])
+            .arg(&output)
+            .arg(&input)
+            .arg(&filter)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("archive header checksum mismatch"));
+        assert!(!output.exists());
+
+        Command::cargo_bin("expurgator")?
+            .args([
+                "--non-interactive",
+                "--ignore-errors",
+                "--index",
+                "1",
+                "--output",
+            ])
+            .arg(&output)
+            .arg(&input)
+            .arg(&filter)
+            .assert()
+            .success()
+            .stderr(predicate::str::contains(
+                "Warning: failed to process tar entry",
+            ))
+            .stderr(predicate::str::contains("archive header checksum mismatch"))
+            .stderr(predicate::str::contains("Do you want to continue?").not());
+
+        let mut bytes = std::fs::read(&output)?;
+        if nested {
+            let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
+            bytes = Vec::new();
+            zip.by_name("nested.tar.gz")?.read_to_end(&mut bytes)?;
+        }
+        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes.as_slice()));
+        let paths = archive
+            .entries()?
+            .map(|entry| Ok(entry?.path()?.into_owned()))
+            .collect::<Result<Vec<_>, std::io::Error>>()?;
+        assert_eq!(paths, [std::path::PathBuf::from("keep.txt")]);
+        std::fs::remove_file(&output)?;
+    }
     Ok(())
 }
 

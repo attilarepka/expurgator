@@ -9,14 +9,24 @@ use indicatif::{ProgressBar, ProgressStyle};
 use std::path::Path;
 use std::time::Duration;
 use util::{
-    apply_archive_root, file_to_bytes, is_interactive, parse_compression, parse_csv, prompt_csv,
-    to_file,
+    apply_archive_root, check_output_path, file_to_bytes, is_interactive, parse_compression,
+    parse_csv, prompt_csv, to_file,
 };
 
 fn main() -> Result<()> {
     let args = cli::Args::parse();
 
     let compression_level = parse_compression(args.compression)?;
+
+    let output = match args.output {
+        Some(output) => output.into(),
+        None => Path::new("out").join(
+            Path::new(&args.input)
+                .file_name()
+                .ok_or_else(|| anyhow::anyhow!("Input path '{}' has no filename", args.input))?,
+        ),
+    };
+    check_output_path(&output, args.force)?;
 
     let input = file_to_bytes(&args.input)?;
 
@@ -51,16 +61,9 @@ fn main() -> Result<()> {
         &excluded_paths,
         compression_level,
         non_interactive,
+        args.ignore_errors,
     )?;
 
-    let output = match args.output {
-        Some(output) => output.into(),
-        None => Path::new("out").join(
-            Path::new(&args.input)
-                .file_name()
-                .ok_or_else(|| anyhow::anyhow!("Input path '{}' has no filename", args.input))?,
-        ),
-    };
     to_file(&output, &result, args.force)?;
 
     Ok(())
